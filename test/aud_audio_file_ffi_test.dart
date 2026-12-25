@@ -82,5 +82,40 @@ void main() {
       final [loop] = info.loops;
       expect((loop.start, loop.end, loop.count), (10, 89, 2));
     });
+
+    test('reports headers that claim more than the file holds', () {
+      // 36 bits for the frames of a FLAC file, behind the bits per sample.
+      final flac = File('test/fixtures/tone_24.flac').readAsBytesSync();
+      flac[21] |= 0x0F;
+      flac.fillRange(22, 26, 0xFF);
+      File(path).writeAsBytesSync(flac);
+      expect(AudAudioFileFfi.infoSync(path).frames, 0xFFFFFFFFF);
+      expect(
+        () => AudAudioFileFfi.readSync(path),
+        throwsFileError(AUD_ERROR_FORMAT, path),
+      );
+
+      // 32 bits for the bytes of a WAV file.
+      final wav = wav24(noise(frames: 100));
+      wav.fillRange(40, 44, 0x7F);
+      File(path).writeAsBytesSync(wav);
+      expect(
+        () => AudAudioFileFfi.readSync(path),
+        throwsFileError(AUD_ERROR_FORMAT, path),
+      );
+    });
+
+    test('reads a file longer than what it proves first', () {
+      const frames = (1 << 24) + 5;
+      final data = AudAudioData(
+        channels: [Float32List(frames)..[frames - 1] = 0.5],
+        sampleRate: 48000,
+      );
+      AudAudioFileFfi.writeSync(path, data, compression: 0);
+      final [samples] = AudAudioFileFfi.readSync(path).channels;
+      expect(samples.length, frames);
+      expect(samples.first, 0);
+      expect(samples.last, 0.5);
+    });
   });
 }

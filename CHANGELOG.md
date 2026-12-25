@@ -12,6 +12,7 @@
 ### Changed
 
 - Upgrade the SDK, the dependencies and the DNA
+- Report headers that claim more than the file holds
 
 ### Removed
 

@@ -71,6 +71,10 @@ abstract final class AudAudioFileFfi {
 /// The frames that cross the border to native memory at once.
 const int _chunkFrames = 65536;
 
+/// From this many frames on, a range proves its last frame before memory is
+/// allocated for it: a damaged header may claim any length.
+const int _provenFrames = 1 << 24;
+
 // #############################################################################
 /// An open reader of the native library. It holds an address and plain
 /// values only, so it can be sent to another isolate; one isolate uses it at
@@ -99,6 +103,7 @@ class AudFileReaderFfi {
       AudFileException.check(AUD_ERROR_INVALID_ARGUMENT, 'read', info.path);
     }
     final count = min(frames, max(0, info.frames - start));
+    if (count >= _provenFrames) read(start + count - 1, 1);
     final channels = [
       for (var c = 0; c < info.channels; c++) Float32List(count),
     ];
