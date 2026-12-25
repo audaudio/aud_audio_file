@@ -84,9 +84,12 @@ void main(List<String> args) async {
 
 /// The package's own sources, relative to its root.
 const List<String> ownSources = [
+  'src/aud_audio_file.cpp',
   'src/aud_dr_libs.c',
   'src/aud_file_path.cpp',
   'src/aud_file_reader.cpp',
+  'src/aud_file_recorder_node.cpp',
+  'src/aud_file_take.cpp',
   'src/aud_file_writer.cpp',
 ];
 

@@ -4,13 +4,15 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-// Builds and runs the native tests of the reader and the writer with the
-// vendored decoders and the encoder, in two builds:
+// Builds and runs the native tests of the reader, the writer and the
+// recorder with the vendored decoders and the encoder, together with the
+// graph engine of aud_audio_graph and its debug watchdog, which then sees
+// the allocations of the recorder too. Up to three builds:
 //
 // - the address and the undefined behaviour sanitizer,
+// - Clang's RealtimeSanitizer when a compiler on this machine has it, with
+//   a probe that proves the run catches an allocation on the audio thread,
 // - the thread sanitizer.
-//
-// The RealtimeSanitizer is left out: nothing here runs on an audio thread.
 //
 // Every translation unit compiles to an object cached under .dart_tool by
 // the hash of its flags, its source and the headers, in parallel; a run
@@ -65,12 +67,14 @@ function useVisualStudioLlvm() {
 const root = path.resolve(__dirname, '..');
 
 // The builds --only= names.
-const variants = ['asan', 'plain', 'tsan'];
+const variants = ['asan', 'plain', 'rtsan', 'tsan'];
 
 const usage = `Usage: node scripts/test-native.js [options]
 
   (no options)      every build this machine has
   --no-sanitize     one build, no sanitizer
+  --rtsan           fail without rtsan
+  --no-rtsan        skip the rtsan build
   --no-tsan         skip the thread sanitizer
   --only=<build>    one build: ${variants.join(', ')}
   --help            this text
@@ -83,6 +87,8 @@ const usage = `Usage: node scripts/test-native.js [options]
 function parseArgs(argv) {
   const options = {
     sanitize: true,
+    wantRtsan: false,
+    noRtsan: false,
     noTsan: false,
     only: '',
   };
@@ -92,6 +98,10 @@ function parseArgs(argv) {
       process.exit(0);
     } else if (arg === '--no-sanitize') {
       options.sanitize = false;
+    } else if (arg === '--rtsan') {
+      options.wantRtsan = true;
+    } else if (arg === '--no-rtsan') {
+      options.noRtsan = true;
     } else if (arg === '--no-tsan') {
       options.noTsan = true;
     } else if (arg.startsWith('--only=') && variants.includes(arg.slice(7))) {
@@ -105,10 +115,21 @@ function parseArgs(argv) {
 }
 
 const options = parseArgs(process.argv.slice(2));
-const { sanitize, only } = options;
+const { sanitize, wantRtsan, only } = options;
+const skipRtsan =
+  options.noRtsan || !sanitize || (only !== '' && only !== 'rtsan');
 const skipTsan =
   options.noTsan || !sanitize || (only !== '' && only !== 'tsan');
 const skipMain = only !== '' && only !== 'asan' && only !== 'plain';
+
+// Compilers that may carry the RealtimeSanitizer: Apple's clang refuses
+// it on arm64, LLVM from Homebrew has it.
+const rtsanCandidates = [
+  process.env.AUD_RTSAN_CXX,
+  '/opt/homebrew/opt/llvm/bin/clang++',
+  '/usr/local/opt/llvm/bin/clang++',
+  'clang++',
+].filter(Boolean);
 
 // The root directory of a package, resolved through the package config.
 function packageRoot(name) {
@@ -168,12 +189,25 @@ function works(compiler, flags) {
   }
 }
 
-// The units to compile with their own flags, the C ones as C.
+function rtsanCompiler() {
+  for (const candidate of rtsanCandidates) {
+    if (works(candidate, ['-fsanitize=realtime'])) return candidate;
+  }
+  return null;
+}
+
+// The units to compile with their own flags: the graph engine with the
+// watchdog, the C sources as C.
 function units(context) {
-  return context.sources.map((file) => ({
-    file,
-    flags: file.endsWith('.c') ? ['-x', 'c'] : ['-std=c++17'],
-  }));
+  const graphFlags = ['-std=c++17', '-DAUD_GRAPH_WATCHDOG=1'];
+  if (context.rtsan) graphFlags.push('-DAUD_GRAPH_RTSAN=1');
+  return [
+    ...context.graphSources.map((file) => ({ file, flags: graphFlags })),
+    ...context.sources.map((file) => ({
+      file,
+      flags: file.endsWith('.c') ? ['-x', 'c'] : ['-std=c++17'],
+    })),
+  ];
 }
 
 function runCompiler(compiler, flags) {
@@ -295,9 +329,29 @@ function run(name, binary, env) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+// The rtsan run must catch an allocation on the audio thread once the probe
+// asks for one; otherwise its silence would prove nothing.
+function probeRtsan(binary, env) {
+  const result = execute(binary, {
+    ...env,
+    AUD_TEST_FILTER: 'rtsan_probe',
+    AUD_TEST_RTSAN_PROBE: '1',
+  });
+  if (result.status === 0 || !result.stderr.includes('RealtimeSanitizer')) {
+    process.stderr.write(
+      'rtsan: the probe allocation on the audio thread was not caught\n' +
+        result.stdout +
+        result.stderr,
+    );
+    process.exit(1);
+  }
+  process.stdout.write('rtsan: the probe allocation was caught\n');
+}
+
 async function main() {
   const src = path.join(root, 'src');
   const libflac = path.join(src, 'third_party', 'libflac');
+  const graphSrc = path.join(packageRoot('aud_audio_graph'), 'src');
   const tests = path.join(root, 'test', 'native');
   const linesOf = (file) =>
     fs
@@ -310,6 +364,7 @@ async function main() {
     path.join(src, 'config'),
     path.join(packageRoot('aud_audio_core'), 'src'),
     ...linesOf('INCLUDES.txt'),
+    graphSrc,
     tests,
   ];
   const headersHash = createHash('sha256');
@@ -320,6 +375,8 @@ async function main() {
   const context = {
     includes,
     headersHash: headersHash.digest('hex'),
+    graphSources: listFiles(graphSrc, ['.cpp']),
+    rtsan: false,
     sources: [
       ...listFiles(src, ['.c', '.cpp']),
       ...linesOf('SOURCES.txt'),
@@ -347,6 +404,26 @@ async function main() {
       UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1',
       ASAN_OPTIONS: leaks,
     });
+  }
+  if (!skipRtsan) {
+    const rtsanCxx = rtsanCompiler();
+    if (rtsanCxx === null) {
+      if (wantRtsan) {
+        throw new Error('No compiler with -fsanitize=realtime found');
+      }
+      process.stdout.write('rtsan: no compiler has it, skipped\n');
+    } else {
+      const rtsan = await build(
+        'rtsan',
+        rtsanCxx,
+        ['-fsanitize=realtime', '-Wno-function-effects'],
+        { ...context, rtsan: true },
+      );
+      // Every violation aborts the run: the tests fail on any.
+      const env = { RTSAN_OPTIONS: 'halt_on_error=true' };
+      run('rtsan', rtsan, env);
+      probeRtsan(rtsan, env);
+    }
   }
   if (!skipTsan) {
     if (!works(compiler, ['-fsanitize=thread'])) {

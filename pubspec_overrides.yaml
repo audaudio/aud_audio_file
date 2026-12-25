@@ -6,3 +6,7 @@
 dependency_overrides:
   aud_audio_graph:
     path: ../aud_audio_graph
+  aud_audio:
+    path: ../aud_audio
+  aud_audio_io:
+    path: ../aud_audio_io
