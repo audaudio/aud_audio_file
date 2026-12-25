@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-25
 
 ### Changed
 
@@ -64,7 +64,6 @@
 - Upgrade the dependencies published since the first pass
 
 - Lift the lock file to the newest resolvable versions
-
 
 ## 0.0.3 - 2026-10-24
 
