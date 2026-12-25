@@ -108,7 +108,7 @@ class _LoopBackPageState extends State<LoopBackPage> {
           ),
           SwitchListTile(
             title: const Text('Tone'),
-            subtitle: const Text('No click is heard when the input opens'),
+            subtitle: const Text('Listen for a click when the input opens'),
             value: _tone,
             onChanged: (value) => setState(() => _loop.tone = _tone = value),
           ),

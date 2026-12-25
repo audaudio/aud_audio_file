@@ -7,10 +7,7 @@
 - Record takes of a graph into FLAC files
 - Start a take when the level of a bus rises
 - Show the recorder in the example and the README
-
-The page Loop-back shows the offset of a device, Arm waits for a sound
-Integration tests for the loop-back and a long take in real time
-README and blog post on takes
+- Say what the tone of the example is for
 
 ## 1.1.0 - 2026-12-25
 
