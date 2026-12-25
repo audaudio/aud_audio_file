@@ -112,8 +112,8 @@ class AudTakeRecorder {
   ///   [record]
   ///
   /// The level has to stay 6 dB below the threshold for 50 ms first, so a
-  /// tone that sounds already starts nothing. Hum or an offset above the
-  /// threshold keeps the recorder waiting; [cancel] and [stop] disarm it.
+  /// tone that sounds already starts nothing. Hum or an offset louder than
+  /// that keeps the recorder waiting; [cancel] and [stop] disarm it.
   Future<AudTake> arm({
     required List<String?> files,
     required int triggerBus,

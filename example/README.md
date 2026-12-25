@@ -4,6 +4,16 @@ Writes ten seconds of a chord as a FLAC file, tells what the file holds,
 measures how fast the device decodes it and writes it again at the highest
 compression.
 
+The page "Loop-back" opens the input, plays a click, records it and shows how
+many frames it is off its place; "Arm" waits for a sound. It starts with the
+null device, whose output is its input. For a device, connect the output to the
+input with a cable and switch the null device off.
+
 - Run the app: `flutter run -d <device>`
 - Measure a device:
   `flutter test integration_test/file_speed_test.dart -d <device>`
+- Test the loop-back on the null device:
+  `flutter test integration_test/loop_back_test.dart -d <device>`
+- Record eight buses in real time while the isolate is busy:
+  `flutter test integration_test/long_take_test.dart -d <device>
+  --dart-define=MINUTES=10`
