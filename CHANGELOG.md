@@ -6,6 +6,16 @@
 
 - Upgrade the SDK, the dependencies and the DNA
 
+### Removed
+
+- Read and write FLAC and WAV files
+
+Add AudAudioFile with info, read, blocks, write and create
+Add AudAudioFileFfi with the synchronous calls
+Add AudFileBench, which measures the speed of the decoder
+Vendor libFLAC 1.5.0, dr_flac 0.12.42 and dr_wav 0.13.15
+Remove sum and sumAsync of the template
+
 ## 1.0.0 - 2026-11-14
 
 ### Changed

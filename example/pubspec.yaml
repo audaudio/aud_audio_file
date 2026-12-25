@@ -1,5 +1,5 @@
 name: aud_audio_file_example
-description: "Demonstrates how to use the aud_audio_file package."
+description: "Example of aud_audio_file: writes a FLAC file, tells what it holds, measures how fast the device decodes it and writes it again."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -49,6 +49,8 @@ dependencies:
   material_ui: ^1.11.1
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to
