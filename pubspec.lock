@@ -33,22 +33,49 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.1"
+  aud_audio:
+    dependency: "direct dev"
+    description:
+      path: "."
+      resolved-ref: "4405e6898712e383415ba79768b7e6599a6cacd9"
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_audio.git"
+    source: git
+    version: "1.1.0"
   aud_audio_core:
     dependency: "direct main"
     description:
       path: "."
-      resolved-ref: "13762d74b72a963b6686234e9f3e27cc831c439c"
+      resolved-ref: "8e53220c5f68e2e5d5b016da0f5e8c2ba51dddb9"
       tag-pattern: "{{version}}"
       url: "git@github.com:audaudio/aud_audio_core.git"
     source: git
-    version: "1.0.0"
+    version: "1.0.1"
   aud_audio_graph:
     dependency: "direct main"
     description:
       path: "."
-      resolved-ref: "436c4582f06dea6fe7abb666da9b23c6edd2acb9"
+      resolved-ref: e55fd80ce388d60a481dd624980f3d00d13f401b
       tag-pattern: "{{version}}"
       url: "git@github.com:audaudio/aud_audio_graph.git"
+    source: git
+    version: "1.1.0"
+  aud_audio_io:
+    dependency: transitive
+    description:
+      path: "."
+      resolved-ref: bd81a95fdcee8dc287268aa4f76e0364b8143fc1
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_audio_io.git"
+    source: git
+    version: "1.1.0"
+  aud_audio_web:
+    dependency: transitive
+    description:
+      path: "."
+      resolved-ref: "19a3e263873479f8474e10cfc71485ea63d71661"
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_audio_web.git"
     source: git
     version: "1.0.0"
   aud_midi_standard:
@@ -377,6 +404,30 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.0"
+  jni:
+    dependency: transitive
+    description:
+      name: jni
+      sha256: d8a582a3d24d7445b96497f9b0a02c6b12d58f3d8100135c35f5b0d4a6e8fdc6
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.3.0"
+  jni_flutter:
+    dependency: transitive
+    description:
+      name: jni_flutter
+      sha256: fc3c47be79a79e184af17ae14359dd9d2d27cf87d17749f809f86d84cd3d8561
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.1"
+  jni_util:
+    dependency: transitive
+    description:
+      name: jni_util
+      sha256: "1ba86da04a5f2bf18fde2edb235587e70c5b0fc5bd4ba955f46b00942c3fc35f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.0"
   leak_tracker:
     dependency: transitive
     description:
@@ -505,6 +556,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.2.0"
+  plugin_platform_interface:
+    dependency: transitive
+    description:
+      name: plugin_platform_interface
+      sha256: "4820fbfdb9478b1ebae27888254d445073732dae3d6ea81f0b7e06d5dedc3f02"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.1.8"
   pool:
     dependency: transitive
     description:

@@ -13,6 +13,8 @@ import 'package:aud_audio_file/aud_audio_file.dart';
 import 'package:aud_audio_file/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'loop_back_page.dart';
+
 void main() => runApp(const FileApp());
 
 // #############################################################################
@@ -59,7 +61,7 @@ Future<List<String>> runFileDemo(Directory folder) async {
 }
 
 // #############################################################################
-/// Shows what [runFileDemo] reports.
+/// Shows what [runFileDemo] reports, and leads to the loop-back.
 class FileApp extends StatefulWidget {
   /// Creates the app.
   const FileApp({super.key});
@@ -90,6 +92,12 @@ class _FileAppState extends State<FileApp> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(line),
               ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const LoopBackPage()),
+              ),
+              child: const Text('Loop-back'),
+            ),
           ],
         ),
       ),

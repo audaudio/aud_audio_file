@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 - 2026-12-25
+
+### Changed
+
+- Record takes of a graph into FLAC files
+- Start a take when the level of a bus rises
+- Show the recorder in the example and the README
+- Say what the tone of the example is for
+
 ## 1.1.0 - 2026-12-25
 
 ### Added

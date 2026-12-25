@@ -6,16 +6,18 @@
 
 {
   "name": "aud_audio_file",
-  "summary": "Audio files for the Audanika Audio Engine: reads FLAC and WAV as float samples, writes FLAC, from Dart and from C. Planned: disk-streaming player, recorder, offline bounce.",
+  "summary": "Audio files for the Audanika Audio Engine: reads FLAC and WAV as float samples, writes FLAC, from Dart and from C; records takes of a graph into FLAC files. Planned: disk-streaming player, offline bounce.",
   "domain": [
     "Audio files for the Audanika Audio Engine",
     "FLAC and WAV: info, ranges, block streams, loops of the chunk smpl",
-    "FLAC writing with 16 or 24 bit, whole or block by block, dither"
+    "FLAC writing with 16 or 24 bit, whole or block by block, dither",
+    "The recorder: node aud.file.recorder (up to 8 buses from one frame to another, trim, peak, clipped samples, written on a thread of its own; armed it starts when a level rises and keeps the time before), AudTakeRecorder, AudTake"
   ],
   "interfaces": {
     "uses": {
       "aud_audio_core": "AudAbi.resultName, AUD_ERROR_* codes, aud_abi.h",
-      "aud_audio_graph": "AudWavFile in tests; nodes for player and recorder later"
+      "aud_audio_graph": "AudGraph and AudNode, which AudTakeRecorder drives; AudWavFile in tests",
+      "aud_audio": "dev: records what an engine plays, through the null device"
     },
     "usedBy": {
       "aud_audio_backing": "consumes this package",
