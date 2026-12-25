@@ -5,10 +5,10 @@
 ### Changed
 
 - Record takes of a graph into FLAC files
+- Start a take when the level of a bus rises
 
-Node aud.file.recorder: up to 8 buses from one frame to another, trim, peak and clipped samples
-AudTakeRecorder records, stops and cancels takes and tells how they ended
-AudAudioFilePackage registers the node with an engine
+The message /arm waits for a threshold and keeps up to half a second before it
+AudTakeRecorder.arm, isArmed and triggered, AudTake.triggerFrame
 
 ## 1.1.0 - 2026-12-25
 

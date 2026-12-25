@@ -25,8 +25,8 @@ abstract final class AudFileRecorder {
   /// The type id of the node.
   static const String typeId = 'aud.file.recorder';
 
-  /// The version of the node type.
-  static const int version = 1;
+  /// The version of the node type; 2 takes the message `/arm`.
+  static const int version = 2;
 
   /// The input buses of the node, all optional.
   static const int maxBuses = 8;

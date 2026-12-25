@@ -672,6 +672,227 @@ AUD_TEST(recorder_ends_a_take_whose_file_fails) {
 #endif
 
 // ############################################################################
+// Takes that wait for a level
+
+namespace {
+
+std::vector<AudMessageArg> armArgs(int64_t bus, float threshold,
+                                   int64_t preRoll, int64_t frames,
+                                   int64_t shift = 0) {
+  return {intArg(bus), floatArg(threshold), intArg(preRoll), intArg(frames),
+          intArg(shift)};
+}
+
+float levelOf(double db) { return static_cast<float>(std::pow(10, db / 20)); }
+
+// A tone of 480 Hz in `samples` from `from` to `to`, whose first sample is
+// its peak.
+void tone(std::vector<float>& samples, size_t from, size_t to, float level) {
+  for (size_t i = from; i < to; ++i) {
+    samples[i] = level * static_cast<float>(
+                             std::cos(2 * 3.14159265358979 * 0.01 *
+                                      static_cast<double>(i - from)));
+  }
+}
+
+}  // namespace
+
+AUD_TEST(recorder_starts_with_the_sample_that_reaches_the_threshold) {
+  const std::string path = pathOf("armed.flac");
+  // A tone 300 ms behind arm, and one in the first and the last frame of a
+  // block of 64, 256 and 1000 frames.
+  for (const int64_t at : {14400, 32000, 31999}) {
+    for (const uint32_t size : {64u, 256u, 1000u}) {
+      for (const float threshold : {-60.0f, -30.0f, -12.0f}) {
+        std::vector<float> input = ramp(60000);
+        for (float& sample : input) sample *= 0.05f;
+        tone(input, static_cast<size_t>(at), 60000, levelOf(threshold) * 1.001f);
+        Rig rig;
+        rig.files(path);
+        rig.send("/arm", armArgs(0, threshold, 9600, 20000, 40));
+        rig.play({input}, size);
+        const Answer triggered = rig.next("/triggered");
+        AUD_CHECK(triggered.integers.size() == 1);
+        AUD_CHECK(triggered.integers[0] == at - 40);
+        rig.finished(at - 9600 - 40, 20000, AUD_FILE_TAKE_COMPLETE);
+        const std::vector<float> file = fileOf(path);
+        AUD_CHECK(file.size() == 20000);
+        AUD_CHECK_NEAR(file[9599], input[at - 1], 1e-6);
+        AUD_CHECK_NEAR(file[9600], input[at], 1e-6);
+        AUD_CHECK_NEAR(file[0], input[at - 9600], 1e-6);
+        AUD_CHECK_NEAR(file[19999], input[at + 10399], 1e-6);
+      }
+    }
+  }
+}
+
+AUD_TEST(recorder_starts_every_bus_at_the_frame_of_the_trigger) {
+  const std::string a = pathOf("armed_bus0.flac");
+  const std::string c = pathOf("armed_bus2.flac");
+  Rig rig(3, 512, 2);
+  // The bus that triggers has no file, the loud one is not asked.
+  rig.files(a + "\n\n" + c);
+  Channels input = {ramp(30000), std::vector<float>(30000), ramp(30000, 500)};
+  tone(input[2], 3000, 6000, 0.9f);
+  input[1][20001] = 0.5f;
+  rig.send("/arm", armArgs(1, -20, 100, 5000));
+  rig.play(input, 512);
+  AUD_CHECK(rig.next("/triggered").integers[0] == 20001);
+  rig.finished(19901, 5000, AUD_FILE_TAKE_COMPLETE);
+  AUD_CHECK(fileOf(a) == part(input[0], 19901, 5000));
+  AUD_CHECK(fileOf(c) == part(input[2], 19901, 5000));
+}
+
+AUD_TEST(recorder_compares_the_level_behind_the_trim) {
+  const std::string path = pathOf("armed_trim.flac");
+  std::vector<float> input(20000);
+  tone(input, 10000, 20000, levelOf(-31));
+  for (const float trim : {0.0f, 20.0f}) {
+    Rig rig;
+    rig.files(path);
+    rig.param(AUD_FILE_RECORDER_PARAM_TRIM, trim);
+    rig.send("/arm", armArgs(0, trim == 0 ? -30 : -12, 0, 1000));
+    rig.play({input}, 480);
+    if (trim == 0) {
+      AUD_CHECK(rig.answers.empty());
+      rig.send("/cancel");
+      rig.finished(0, 0, AUD_FILE_TAKE_CANCELLED);
+    } else {
+      AUD_CHECK(rig.next("/triggered").integers[0] == 10000);
+      rig.finished(10000, 1000, AUD_FILE_TAKE_COMPLETE);
+      AUD_CHECK_NEAR(fileOf(path)[0], levelOf(-11), 1e-5);
+    }
+  }
+  // A trim that rises takes the level over the threshold.
+  Rig rig;
+  rig.files(path);
+  rig.param(AUD_FILE_RECORDER_PARAM_TRIM, 20, 20000);
+  rig.send("/arm", armArgs(0, -30, 0, 1000));
+  // 0.001 dB a frame: 10 dB behind 10000 frames.
+  rig.play({std::vector<float>(20000, levelOf(-40))}, 480);
+  const int64_t at = rig.next("/triggered").integers[0];
+  AUD_CHECK(std::abs(at - 10000) <= 2);
+}
+
+AUD_TEST(recorder_waits_until_a_tone_that_sounds_has_fallen) {
+  const std::string path = pathOf("armed_waits.flac");
+  // 50 ms are 2400 frames. A tone that sounds, a pause of 40 ms, the tone
+  // once more, 7 dB less, which is low enough, and a new tone.
+  std::vector<float> input(60000);
+  tone(input, 0, 20000, 0.5f);
+  tone(input, 21920, 30000, 0.5f);
+  tone(input, 30000, 40000, levelOf(-27));
+  tone(input, 40000, 60000, 0.5f);
+  {
+    Rig rig;
+    rig.files(path);
+    rig.send("/arm", armArgs(0, -20, 100, 1000));
+    rig.play({input}, 480);
+    AUD_CHECK(rig.next("/triggered").integers[0] == 40000);
+    rig.finished(39900, 1000, AUD_FILE_TAKE_COMPLETE);
+  }
+  // Exactly 50 ms are enough, a frame less is not.
+  for (const int pause : {2400, 2399}) {
+    std::vector<float> tones(10000);
+    tone(tones, 0, 1001, 0.5f);
+    std::fill_n(tones.begin() + 1001 + pause, 100, 0.5f);
+    Rig rig;
+    rig.files(path);
+    rig.send("/arm", armArgs(0, -20, 0, 1000));
+    rig.play({tones}, 480);
+    AUD_CHECK(rig.answers.empty() == (pause == 2399));
+  }
+}
+
+AUD_TEST(recorder_disarms_without_a_file) {
+  const std::string path = pathOf("armed_gone.flac");
+  const Channels quiet = {ramp(5000)};
+  for (const char* message : {"/cancel", "/stop"}) {
+    Rig rig;
+    rig.files(path);
+    rig.send("/arm", armArgs(0, -20, 0, 1000, 7));
+    rig.play(quiet, 500);
+    AUD_CHECK(exists(path));
+    // Nothing to repeat while it is armed.
+    rig.send("/report");
+    rig.block(nullptr, 0, 64);
+    AUD_CHECK(rig.answers.empty());
+    rig.send(message);
+    rig.finished(-7, 0, AUD_FILE_TAKE_CANCELLED);
+    AUD_CHECK(!exists(path));
+  }
+  {
+    Rig rig;
+    rig.files(path);
+    rig.send("/arm", armArgs(0, -20, 0, 1000));
+    rig.play(quiet, 500);
+    rig.position += 1;
+    rig.finished(0, 0, AUD_FILE_TAKE_CUT);
+    AUD_CHECK(!exists(path));
+  }
+  Rig rig;
+  rig.files(path);
+  rig.send("/arm", armArgs(0, -20, 0, 1000));
+  rig.play(quiet, 500);
+  AUD_CHECK(aud_graph_suspend(rig.graph) == AUD_OK);
+  AUD_CHECK(aud_graph_prepare(rig.graph, kRate, 256) == AUD_OK);
+  AUD_CHECK(aud_graph_resume(rig.graph) == AUD_OK);
+  rig.finished(0, 0, AUD_FILE_TAKE_CUT);
+  AUD_CHECK(!exists(path));
+}
+
+AUD_TEST(recorder_stops_and_repeats_a_triggered_take) {
+  const std::string path = pathOf("armed_stop.flac");
+  std::vector<float> input(10000);
+  tone(input, 5000, 10000, 0.5f);
+  Rig rig;
+  rig.files(path);
+  rig.send("/arm", armArgs(0, -20, 200, 100000));
+  rig.play({input}, 500);
+  AUD_CHECK(rig.next("/triggered").integers[0] == 5000);
+  rig.send("/report");
+  AUD_CHECK(rig.next("/triggered").integers[0] == 5000);
+  const int64_t end = rig.position;
+  rig.send("/stop");
+  rig.finished(4800, end - 4800, AUD_FILE_TAKE_COMPLETE);
+  // The next take was not triggered.
+  rig.files(path);
+  rig.send("/record", {intArg(0)});
+  rig.send("/report");
+  rig.block(nullptr, 0, 64);
+  AUD_CHECK(rig.answers.empty());
+}
+
+AUD_TEST(recorder_refuses_to_arm_out_of_range) {
+  Rig rig;
+  const auto refused = [&](std::vector<AudMessageArg> args, int32_t code) {
+    rig.send("/arm", std::move(args));
+    const Answer error = rig.next("/error");
+    AUD_CHECK(error.strings[0] == "/arm" && error.integers[0] == code);
+  };
+  refused(armArgs(0, -20, 0, 1000), AUD_ERROR_STATE);
+  rig.files(pathOf("armed_refused.flac"));
+  constexpr int32_t kBad = AUD_ERROR_INVALID_ARGUMENT;
+  refused({}, kBad);
+  refused({intArg(0), floatArg(-20), intArg(0)}, kBad);
+  refused({intArg(0), intArg(-20), intArg(0), intArg(1000)}, kBad);
+  refused({floatArg(0), floatArg(-20), intArg(0), intArg(1000)}, kBad);
+  refused({intArg(0), floatArg(-20), intArg(0), floatArg(1000)}, kBad);
+  refused(armArgs(-1, -20, 0, 1000), kBad);
+  refused(armArgs(8, -20, 0, 1000), kBad);
+  refused(armArgs(0, -60.1f, 0, 1000), kBad);
+  refused(armArgs(0, -11.9f, 0, 1000), kBad);
+  refused(armArgs(0, NAN, 0, 1000), kBad);
+  refused(armArgs(0, -20, -1, 1000), kBad);
+  refused(armArgs(0, -20, 24001, 100000), kBad);
+  // The trigger would lie behind the end of the file.
+  refused(armArgs(0, -20, 1000, 1000), kBad);
+  // The files wait on; while it is armed no other take starts.
+  rig.send("/arm", {intArg(0), floatArg(-20), intArg(24000), intArg(24001)});
+  refused(armArgs(0, -20, 0, 1000), AUD_ERROR_STATE);
+}
+
+// ############################################################################
 // Offline
 
 AUD_TEST(recorder_loses_nothing_offline_in_ten_minutes) {

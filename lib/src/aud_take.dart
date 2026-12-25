@@ -18,7 +18,8 @@ enum AudTakeStatus {
   overrun,
 
   /// The stream broke off - an interruption, another device or rate, the end
-  /// of the engine. The files hold what came before.
+  /// of the engine. The files hold what came before; those of a recorder
+  /// that was only armed are deleted.
   cut,
 
   /// A file could not be written, e.g. on a full disk.
@@ -68,6 +69,7 @@ class AudTake {
     required this.frames,
     required this.status,
     this.droppedFrames = 0,
+    this.triggerFrame,
     this.buses = const [],
   });
 
@@ -86,6 +88,11 @@ class AudTake {
 
   /// The frames that are silence because the files were written too slowly.
   final int droppedFrames;
+
+  /// The sample position whose level started the take, on the clock of
+  /// [start]: the pre-roll lies between the two. Null for a take by `record`
+  /// and when the level never rose.
+  final int? triggerFrame;
 
   /// The buses that were recorded, in the order of their indices; none when
   /// the take was cancelled or its recorder went.

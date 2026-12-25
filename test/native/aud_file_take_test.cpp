@@ -44,8 +44,10 @@ float rampAt(int64_t frame) {
   return static_cast<float>(frame) / 8388608.0f;
 }
 
-// Appends the frames `from` to `to` of the ramp to every bus.
-void writeRamp(Take& take, int64_t from, int64_t to, uint32_t channels = 1) {
+// Appends the frames `from` to `to` of the ramp to every bus; `armed` to a
+// take that waits for its trigger.
+void writeRamp(Take& take, int64_t from, int64_t to, uint32_t channels = 1,
+               bool armed = false) {
   std::vector<float> block(kBlock);
   while (from < to) {
     const auto n = static_cast<uint32_t>(std::min<int64_t>(kBlock, to - from));
@@ -54,7 +56,11 @@ void writeRamp(Take& take, int64_t from, int64_t to, uint32_t channels = 1) {
     for (TakeSource& source : sources) {
       for (uint32_t c = 0; c < channels; ++c) source.channels[c] = block.data();
     }
-    take.write(sources, n, false);
+    if (armed) {
+      take.keep(sources, n);
+    } else {
+      take.write(sources, n, false);
+    }
     from += n;
   }
 }
@@ -364,4 +370,79 @@ AUD_TEST(take_hands_over_between_the_threads_again_and_again) {
   }
   const Channels file = readAll(path);
   AUD_CHECK(file.size() == 1 && isRamp(file[0], 0, 0, 30099));
+}
+
+// ############################################################################
+// Armed
+
+AUD_TEST(take_armed_begins_the_pre_roll_before_its_trigger) {
+  const std::string a = pathOf("armed_a.flac");
+  const std::string b = pathOf("armed_b.flac");
+  Take take;
+  AUD_CHECK(take.prepare(layoutOf()) == AUD_OK);
+  AUD_CHECK(!take.arm(1.0f));
+  // Five seconds, and right behind arm; a take before left other samples.
+  for (const int64_t armed : {240000, 100, 0}) {
+    for (const int64_t preRoll : {0, 1, 9600, 24000}) {
+      AUD_CHECK(take.setFiles((a + "\n" + b).c_str()) == AUD_OK);
+      AUD_CHECK(take.arm(1.0f));
+      writeRamp(take, 1, 1 + armed, 1, true);
+      take.trigger(preRoll);
+      writeRamp(take, 1 + armed, 1 + armed + 3000);
+      take.end(AUD_FILE_TAKE_COMPLETE, 5);
+      const TakeReport report = reportOf(take);
+      AUD_CHECK(report.status == AUD_FILE_TAKE_COMPLETE);
+      AUD_CHECK(report.frames == preRoll + 3000 && report.dropped == 0);
+      const int64_t silent = std::max<int64_t>(0, preRoll - armed);
+      for (const std::string& path : {a, b}) {
+        const std::vector<float> file = readAll(path)[0];
+        AUD_CHECK(static_cast<int64_t>(file.size()) == preRoll + 3000);
+        AUD_CHECK(isSilent(file, 0, silent));
+        AUD_CHECK(isRamp(file, silent, 1 + armed - preRoll + silent,
+                         1 + armed + 3000));
+      }
+    }
+  }
+}
+
+AUD_TEST(take_armed_and_never_triggered_leaves_no_file) {
+  const std::string path = pathOf("disarmed.flac");
+  Take take;
+  AUD_CHECK(take.prepare(layoutOf()) == AUD_OK);
+  for (const int32_t status : {AUD_FILE_TAKE_CANCELLED, AUD_FILE_TAKE_CUT}) {
+    AUD_CHECK(take.setFiles(path.c_str()) == AUD_OK);
+    AUD_CHECK(take.arm(1.0f));
+    AUD_CHECK(take.setFiles("") == AUD_ERROR_STATE);
+    writeRamp(take, 0, 5000, 1, true);
+    take.end(status, 9);
+    const TakeReport report = reportOf(take);
+    AUD_CHECK(report.status == status && report.first == 9);
+    AUD_CHECK(report.frames == 0 && !report.buses[0].recorded);
+    AUD_CHECK(!exists(path));
+  }
+  {
+    Take gone;
+    AUD_CHECK(gone.prepare(layoutOf()) == AUD_OK);
+    AUD_CHECK(gone.setFiles(path.c_str()) == AUD_OK);
+    AUD_CHECK(gone.arm(1.0f));
+  }
+  AUD_CHECK(!exists(path));
+}
+
+AUD_TEST(take_triggers_again_and_again) {
+  const std::string path = pathOf("triggers.flac");
+  Take take;
+  AUD_CHECK(take.prepare(layoutOf()) == AUD_OK);
+  int64_t wrong = 0;
+  for (int i = 0; i < 1000; ++i) {
+    AUD_CHECK(take.setFiles(path.c_str()) == AUD_OK);
+    AUD_CHECK(take.arm(1.0f));
+    writeRamp(take, 0, 960, 1, true);
+    take.trigger(500);
+    writeRamp(take, 960, 1920);
+    take.end(AUD_FILE_TAKE_COMPLETE, 0);
+    if (reportOf(take).frames != 1460) wrong += 1;
+  }
+  AUD_CHECK(wrong == 0);
+  AUD_CHECK(isRamp(readAll(path)[0], 0, 460, 1920));
 }

@@ -188,6 +188,164 @@ void main() {
       });
     });
 
+    group('arm()', () {
+      Float32List toneFrom(int at, {int frames = 20000}) =>
+          Float32List(frames)..fillRange(at, frames, 0.5);
+
+      Future<AudTake> arm(
+        _Rig rig, {
+        List<String?>? files,
+        int triggerBus = 0,
+        double threshold = -20,
+        int maxFrames = 5000,
+        int preRollFrames = 1000,
+        int shift = 0,
+      }) => rig.recorder.arm(
+        files: files ?? [pathOf('a')],
+        triggerBus: triggerBus,
+        threshold: threshold,
+        maxFrames: maxFrames,
+        preRollFrames: preRollFrames,
+        shift: shift,
+      );
+
+      test('starts a take when the level rises', () async {
+        final rig = open(buses: 2);
+        final triggers = <int>[];
+        rig.recorder.triggered.listen(triggers.add);
+        final taken = arm(
+          rig,
+          files: [pathOf('a'), pathOf('b')],
+          triggerBus: 1,
+          shift: 30,
+        );
+        expect(rig.recorder.isRecording, isTrue);
+        expect(rig.recorder.isArmed, isTrue);
+        final other = noise(channels: 1, frames: 12000).channels.single;
+        rig.play([other, toneFrom(9000, frames: 12000)]);
+        expect(rig.recorder.isArmed, isFalse);
+        expect(rig.recorder.isRecording, isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(triggers, [8970]);
+        rig.play([Float32List(5000), Float32List(5000)]);
+        final take = await taken;
+        expect(rig.recorder.isRecording, isFalse);
+        expect(take.isComplete, isTrue);
+        expect(
+          (take.start, take.triggerFrame, take.frames),
+          (7970, 8970, 5000),
+        );
+        final file = samplesOf(pathOf('b'));
+        expect(file.indexWhere((x) => x > 0.1), 1000);
+        expect(samplesOf(pathOf('a')).sublist(0, 4000), other.sublist(8000));
+        expect(triggers, hasLength(1));
+        // A take by record has no trigger.
+        final next = rig.recorder.record(
+          files: [pathOf('a')],
+          start: 0,
+          frames: 10,
+        );
+        expect(rig.recorder.isArmed, isFalse);
+        rig.play([Float32List(256)]);
+        expect((await next).triggerFrame, isNull);
+      });
+
+      test('is disarmed by cancel() and stop()', () async {
+        final rig = open();
+        for (final disarm in [rig.recorder.cancel, rig.recorder.stop]) {
+          final taken = arm(rig);
+          rig.play([Float32List(4000)]);
+          expect(rig.recorder.isArmed, isTrue);
+          disarm();
+          rig.play([Float32List(256)]);
+          final take = await taken;
+          expect(take.status, AudTakeStatus.cancelled);
+          expect((take.frames, take.triggerFrame), (0, null));
+          expect(File(pathOf('a')).existsSync(), isFalse);
+          expect(rig.recorder.isArmed, isFalse);
+        }
+      });
+
+      test('is disarmed as cut when the stream breaks', () async {
+        final rig = open();
+        final taken = arm(rig);
+        rig.play([Float32List(4000)]);
+        rig.graph.suspend();
+        rig.graph.prepare(sampleRate: 44100, maxFrames: 256);
+        rig.graph.resume();
+        rig.play([Float32List(256)]);
+        final take = await taken;
+        expect(take.status, AudTakeStatus.cut);
+        expect((take.frames, take.triggerFrame), (0, null));
+        expect(File(pathOf('a')).existsSync(), isFalse);
+      });
+
+      test('tells the trigger also when its message was lost', () async {
+        final rig = open(replyCapacity: 2);
+        final other = rig.graph.createNode(AudFileRecorder.typeId);
+        rig.graph.transaction((_) {});
+        void fillAnswers() {
+          for (var i = 0; i < 2; i++) {
+            rig.graph.sendMessage(other, AudOscMessage('/record'));
+          }
+        }
+
+        // Asked again while the take runs.
+        var taken = arm(rig);
+        rig.play([Float32List(5000)]);
+        fillAnswers();
+        AudOfflineRenderer(rig.graph).render(
+          frames: 256,
+          inputs: [
+            [toneFrom(0, frames: 256)],
+          ],
+        );
+        expect(await rig.until(rig.recorder.triggered.first), 5000);
+        rig.play([Float32List(5000)]);
+        expect((await rig.until(taken)).triggerFrame, 5000);
+
+        // Told by the end of the take.
+        taken = arm(rig, preRollFrames: 10, maxFrames: 1000);
+        rig.play([Float32List(5000)]);
+        final at = rig.graph.samplePosition;
+        fillAnswers();
+        AudOfflineRenderer(rig.graph).render(
+          frames: 256,
+          inputs: [
+            [toneFrom(0, frames: 256)],
+          ],
+        );
+        final told = rig.recorder.triggered.first;
+        rig.play([Float32List(5000)]);
+        expect((await rig.until(taken)).triggerFrame, at);
+        expect(await told, at);
+      });
+
+      test('refuses what the node cannot wait for', () async {
+        final rig = open();
+        expect(() => arm(rig, threshold: -70), throwsArgumentError);
+        expect(() => arm(rig, threshold: -11), throwsArgumentError);
+        expect(() => arm(rig, threshold: double.nan), throwsArgumentError);
+        expect(() => arm(rig, triggerBus: 8), throwsRangeError);
+        expect(() => arm(rig, preRollFrames: -1), throwsRangeError);
+        expect(
+          () => arm(rig, preRollFrames: 24001, maxFrames: 48000),
+          throwsRangeError,
+        );
+        expect(() => arm(rig, maxFrames: 1000), throwsArgumentError);
+        expect(rig.recorder.isRecording, isFalse);
+        final taken = arm(rig);
+        expect(() => arm(rig), throwsStateError);
+        expect(
+          () => rig.recorder.record(files: [pathOf('b')], start: 0),
+          throwsStateError,
+        );
+        rig.recorder.cancel();
+        rig.play([Float32List(256)]);
+        await taken;
+      });
+    });
+
     test('cancel() deletes the files', () async {
       final rig = open();
       final taken = rig.recorder.record(files: [pathOf('a')], start: 100);
@@ -243,13 +401,7 @@ void main() {
           inputs: [cut(noise(channels: 1), 0, 256)],
         );
         expect(rig.graph.stats.messagesDropped, dropped + lost);
-        var done = false;
-        unawaited(taken.whenComplete(() => done = true));
-        while (!done) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          rig.play([Float32List(64)]);
-        }
-        final take = await taken;
+        final take = await rig.until(taken);
         expect(take.isComplete, isTrue);
         expect(take.frames, 200);
         expect(take.buses, hasLength(1));
@@ -484,6 +636,17 @@ class _Rig {
       ],
     );
     graph.pump();
+  }
+
+  /// Renders silence until [future] completes, as a device would.
+  Future<T> until<T>(Future<T> future) async {
+    var done = false;
+    unawaited(future.whenComplete(() => done = true));
+    while (!done) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      play([Float32List(16)]);
+    }
+    return future;
   }
 }
 

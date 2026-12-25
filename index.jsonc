@@ -11,7 +11,7 @@
     "Audio files for the Audanika Audio Engine",
     "FLAC and WAV: info, ranges, block streams, loops of the chunk smpl",
     "FLAC writing with 16 or 24 bit, whole or block by block, dither",
-    "The recorder: node aud.file.recorder (up to 8 buses from one frame to another, trim, peak, clipped samples, written on a thread of its own), AudTakeRecorder, AudTake"
+    "The recorder: node aud.file.recorder (up to 8 buses from one frame to another, trim, peak, clipped samples, written on a thread of its own; armed it starts when a level rises and keeps the time before), AudTakeRecorder, AudTake"
   ],
   "interfaces": {
     "uses": {

@@ -27,6 +27,8 @@ import 'aud_take.dart';
 /// );
 /// ```
 ///
+/// [arm] waits for a sound instead of a frame, and keeps the time before it.
+///
 /// The files are complete when the future completes. It completes for every
 /// take, also one that was cut; [AudTake.status] tells how it ended.
 ///
@@ -52,6 +54,7 @@ class AudTakeRecorder {
     stop();
     _onGone();
     unawaited(_subscription.cancel());
+    unawaited(_triggered.close());
   }
 
   // ...........................................................................
@@ -61,8 +64,15 @@ class AudTakeRecorder {
   /// The recorder node.
   final AudNode node;
 
-  /// Whether a take runs or waits for its start.
+  /// Whether a take runs or waits for its start, or the recorder is armed.
   bool get isRecording => _completer != null;
+
+  /// Whether the recorder is armed and the level did not rise yet.
+  bool get isArmed => isRecording && _preRoll != null && _triggerFrame == null;
+
+  /// The sample position whose level started a take of [arm], the moment it
+  /// starts.
+  Stream<int> get triggered => _triggered.stream;
 
   // ...........................................................................
   /// Records the buses of the node into [files] - one path per bus, null
@@ -89,12 +99,66 @@ class AudTakeRecorder {
     return _begin(files, start, '/record', [start, frames ?? 0, shift]);
   }
 
+  /// Waits until the level of the input bus [triggerBus] rises to
+  /// [threshold] and records the buses into [files], as [record] does, from
+  /// [preRollFrames] before that sample on.
+  ///
+  /// - [threshold] in dBFS behind the trim of the bus, -60 to -12, compared
+  ///   sample by sample over all its channels
+  /// - [maxFrames] the length of the files, the pre-roll included; [stop]
+  ///   ends the take earlier
+  /// - [preRollFrames] up to half a second. Time before the call is silence
+  /// - [shift] is taken off [AudTake.start] and [AudTake.triggerFrame], as in
+  ///   [record]
+  ///
+  /// The level has to stay 6 dB below the threshold for 50 ms first, so a
+  /// tone that sounds already starts nothing. Hum or an offset above the
+  /// threshold keeps the recorder waiting; [cancel] and [stop] disarm it.
+  Future<AudTake> arm({
+    required List<String?> files,
+    required int triggerBus,
+    required double threshold,
+    required int maxFrames,
+    int preRollFrames = 0,
+    int shift = 0,
+  }) {
+    RangeError.checkValueInInterval(
+      triggerBus,
+      0,
+      AudFileRecorder.maxBuses - 1,
+      'triggerBus',
+    );
+    if (!(threshold >= -60 && threshold <= -12)) {
+      throw ArgumentError.value(threshold, 'threshold', 'Has to be -60 to -12');
+    }
+    RangeError.checkValueInInterval(
+      preRollFrames,
+      0,
+      graph.sampleRate ~/ 2,
+      'preRollFrames',
+    );
+    if (maxFrames <= preRollFrames) {
+      throw ArgumentError.value(
+        maxFrames,
+        'maxFrames',
+        'Has to be above preRollFrames',
+      );
+    }
+    return _begin(files, graph.samplePosition - shift, '/arm', [
+      triggerBus,
+      threshold,
+      preRollFrames,
+      maxFrames,
+      shift,
+    ], preRoll: preRollFrames);
+  }
+
   /// Ends the take before the sample position [at] of the engine, which the
   /// shift of the take is added to; without it, or when it has passed, now.
-  /// Does nothing without a take.
+  /// Disarms like [cancel] before the level rose. Does nothing without a take.
   void stop({int? at}) => _send('/stop', [?at]);
 
-  /// Ends the take and deletes its files. Does nothing without a take.
+  /// Ends the take, or disarms, and deletes the files. Does nothing without a take.
   void cancel() => _send('/cancel');
 
   // ######################
@@ -110,6 +174,9 @@ class AudTakeRecorder {
   Timer? _watch;
   List<String?> _files = const [];
   int _start = 0;
+  int? _preRoll;
+  int? _triggerFrame;
+  final StreamController<int> _triggered = StreamController.broadcast();
   final Map<int, AudTakeBus> _buses = {};
   int _messagesDropped = 0;
   bool _isDisposed = false;
@@ -119,8 +186,9 @@ class AudTakeRecorder {
     List<String?> files,
     int start,
     String path,
-    List<Object?> arguments,
-  ) {
+    List<Object?> arguments, {
+    int? preRoll,
+  }) {
     if (_isDisposed) throw StateError('The recorder is disposed');
     if (isRecording) throw StateError('A take runs');
     _checkFiles(files);
@@ -134,6 +202,8 @@ class AudTakeRecorder {
     }
     _files = List.of(files);
     _start = start;
+    _preRoll = preRoll;
+    _triggerFrame = null;
     _buses.clear();
     _messagesDropped = graph.stats.messagesDropped;
     try {
@@ -191,6 +261,8 @@ class AudTakeRecorder {
           ),
           StackTrace.current,
         );
+      case '/triggered':
+        _onTriggered(arguments.single! as int);
       case '/finished':
         _onFinished(arguments.cast<int>());
       case final path when path.startsWith('/bus'):
@@ -204,13 +276,25 @@ class AudTakeRecorder {
     }
   }
 
+  /// The node repeats the message when an answer was lost.
+  void _onTriggered(int frame) {
+    if (_triggerFrame != null) return;
+    _triggerFrame = frame;
+    _triggered.add(frame);
+  }
+
   void _onFinished(List<int> arguments) {
     final [start, frames, code, dropped] = arguments;
     final status = AudTakeStatus.fromCode(code);
     // A bus that is missing was lost on the way; the watch asks again.
     if (status != AudTakeStatus.cancelled &&
+        !(status == AudTakeStatus.cut && _preRoll != null && frames == 0) &&
         _buses.length != _files.nonNulls.length) {
       return;
+    }
+    // Even when the message of the trigger was lost.
+    if (_preRoll case final preRoll? when _buses.isNotEmpty) {
+      _onTriggered(start + preRoll);
     }
     _forgetFiles();
     _end().complete(
@@ -219,6 +303,7 @@ class AudTakeRecorder {
         frames: frames,
         status: status,
         droppedFrames: dropped,
+        triggerFrame: _triggerFrame,
         buses: [for (final bus in _buses.keys.toList()..sort()) _buses[bus]!],
       ),
     );
@@ -238,7 +323,12 @@ class AudTakeRecorder {
   void _onGone() {
     if (!isRecording) return;
     _end().complete(
-      AudTake(start: _start, frames: 0, status: AudTakeStatus.cut),
+      AudTake(
+        start: _start,
+        frames: 0,
+        status: AudTakeStatus.cut,
+        triggerFrame: _triggerFrame,
+      ),
     );
   }
 

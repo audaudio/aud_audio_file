@@ -6,10 +6,10 @@
 
 // The C API of aud_audio_file: a reader of FLAC and WAV files, a writer of
 // FLAC files and the entry point that registers the recorder, a node that
-// writes what arrives at it into files. Samples are 32-bit float in -1 to 1, one buffer per
-// channel. Every function returns a code of aud_abi.h. A reader or a writer
-// is used by one thread at a time, which may change from call to call; two
-// of them share nothing.
+// writes what arrives at it into files. Samples are 32-bit float in -1 to 1,
+// one buffer per channel. Every function returns a code of aud_abi.h. A
+// reader or a writer is used by one thread at a time, which may change from
+// call to call; two of them share nothing.
 
 #ifndef AUD_AUDIO_FILE_H
 #define AUD_AUDIO_FILE_H
@@ -185,16 +185,30 @@ enum {
 //       start + shift on. A start that has passed is the current block. The
 //       shift is how much later than the engine played it a sound arrives,
 //       e.g. the round trip of a loop-back; reports leave it out again.
+//   /arm bus threshold preRoll frames shift
+//       waits until a sample of the input bus reaches the threshold (f, -60
+//       to -12 dBFS, behind the trim, any channel) and records `frames`
+//       frames of all buses from `preRoll` frames before it on; preRoll is
+//       at most half a second and less than `frames`. Frames of before the
+//       message are silence. Every sample has to be 6 dB below the threshold
+//       for 50 ms first, so a tone that sounds already starts nothing. The
+//       bus needs no file.
 //   /stop at
-//       ends the take before the position at + shift, without `at` now.
+//       ends the take before the position at + shift, without `at` now. An
+//       armed recorder is disarmed, like by /cancel.
 //   /cancel
-//       ends the take and deletes its files.
+//       ends the take, or disarms the recorder, and deletes the files.
 //   /report
-//       sends the last answer once more, nothing while a take runs.
+//       sends the last answer once more; while a take runs only /triggered.
 //
 // Every take needs its files set. A take that cannot start is answered with
 //
 //   /error path code     the message (s) and a code of aud_abi.h (i)
+//
+// an armed one at once when the level rises with
+//
+//   /triggered frame     the position of the sample that reached the
+//                        threshold, minus the shift (h)
 //
 // and each other take, once its files are closed, with
 //
@@ -212,7 +226,8 @@ enum {
   // Frames were dropped; the files have their length and hold silence there.
   AUD_FILE_TAKE_OVERRUN = 2,
   // The stream broke off: an interruption, another device, another rate or
-  // the end of the node. The files hold what came before.
+  // the end of the node. The files hold what came before; those of a
+  // recorder that was only armed are gone.
   AUD_FILE_TAKE_CUT = 3,
   // A file could not be written, e.g. on a full disk.
   AUD_FILE_TAKE_FAILED = 4,

@@ -72,7 +72,8 @@ bool sameLayout(const Take::Layout& a, const Take::Layout& b) {
 Take::Take() : silence_(kSilenceFrames, 0.0f) {}
 
 Take::~Take() {
-  if (phase_.load(std::memory_order_acquire) == kRunning) {
+  const int32_t phase = phase_.load(std::memory_order_acquire);
+  if (phase == kRunning || phase == kArmed) {
     end(AUD_FILE_TAKE_CUT, first_);
   }
   // A take that ends is finished by the thread before it leaves.
@@ -183,11 +184,20 @@ void Take::hold(bool held) {
 // ############################################################################
 // Audio thread
 
-bool Take::begin(float limit) {
+bool Take::begin(float limit) { return claim(kRunning, limit); }
+
+bool Take::arm(float limit) {
+  if (!claim(kArmed, limit)) return false;
+  // The rings are new and hold zeros: a whole ring of silence came before.
+  written_.store(capacity_, std::memory_order_relaxed);
+  return true;
+}
+
+bool Take::claim(Phase next, float limit) {
   int32_t phase = kReady;
   // The writer thread reads the limit only once frames are there or the take
   // ends, so it may follow the phase.
-  if (!phase_.compare_exchange_strong(phase, kRunning,
+  if (!phase_.compare_exchange_strong(phase, next,
                                       std::memory_order_acq_rel)) {
     return false;
   }
@@ -196,6 +206,20 @@ bool Take::begin(float limit) {
   lastWake_ = 0;
   first_ = 0;
   return true;
+}
+
+void Take::keep(const TakeSource sources[kMaxBuses], uint32_t frames) {
+  const int64_t at = written_.load(std::memory_order_relaxed);
+  fill(sources, at, frames);
+  written_.store(at + frames, std::memory_order_release);
+}
+
+void Take::trigger(int64_t preRoll) {
+  const int64_t at = written_.load(std::memory_order_relaxed);
+  lastWake_ = at;
+  read_.store(at - preRoll, std::memory_order_relaxed);
+  // From here on the read end is the writer thread's.
+  phase_.store(kRunning, std::memory_order_release);
 }
 
 void Take::write(const TakeSource sources[kMaxBuses], uint32_t frames,
@@ -214,6 +238,17 @@ void Take::write(const TakeSource sources[kMaxBuses], uint32_t frames,
     return;
   }
   pendingGap_ = 0;
+  fill(sources, at, frames);
+  written_.store(at + frames, std::memory_order_release);
+  if (at + frames - lastWake_ >= capacity_ / 4) {
+    lastWake_ = at + frames;
+    wake_.post();
+  }
+}
+
+// Copies the frames, behind their gains, to the ring position `at`.
+void Take::fill(const TakeSource sources[kMaxBuses], int64_t at,
+                uint32_t frames) {
   const int64_t slot = at % capacity_;
   const uint32_t head =
       static_cast<uint32_t>(std::min<int64_t>(frames, capacity_ - slot));
@@ -229,14 +264,11 @@ void Take::write(const TakeSource sources[kMaxBuses], uint32_t frames,
       }
     }
   }
-  written_.store(at + frames, std::memory_order_release);
-  if (at + frames - lastWake_ >= capacity_ / 4) {
-    lastWake_ = at + frames;
-    wake_.post();
-  }
 }
 
 void Take::end(int32_t status, int64_t first) {
+  discarded_ = status == AUD_FILE_TAKE_CANCELLED ||
+               phase_.load(std::memory_order_relaxed) == kArmed;
   endStatus_ = status;
   first_ = first;
   phase_.store(kEnding, std::memory_order_release);
@@ -330,8 +362,7 @@ void Take::writeBus(uint32_t bus, const float* const* channels,
 
 // Finishes the take: the rest of the rings, the files, the report.
 void Take::close() {
-  const bool cancelled = endStatus_ == AUD_FILE_TAKE_CANCELLED;
-  if (cancelled) {
+  if (discarded_) {
     abortFiles();
     report_ = TakeReport();
     while (gaps_.pop(nextGap_)) {
@@ -353,7 +384,7 @@ void Take::close() {
   }
   report_.first = first_;
   report_.status = endStatus_;
-  if (!cancelled) {
+  if (!discarded_) {
     if (failed_.load(std::memory_order_relaxed)) {
       report_.status = AUD_FILE_TAKE_FAILED;
     } else if (endStatus_ == AUD_FILE_TAKE_COMPLETE && report_.dropped > 0) {

@@ -15,6 +15,10 @@
 //
 //   idle -> opening -> ready -> running -> ending -> closed -> idle
 //          [control]           [realtime]           [writer]  [realtime]
+//
+// Between ready and running a take may be armed: the audio thread fills the
+// rings, the oldest frames give way, and the writer thread leaves them alone
+// until the take is triggered.
 
 #ifndef AUD_FILE_TAKE_HPP
 #define AUD_FILE_TAKE_HPP
@@ -106,6 +110,18 @@ class Take {
   // none. Samples at or above `limit` are counted.
   bool begin(float limit);
 
+  // [realtime] Claims the opened files like begin, for a take that starts
+  // with trigger(); until then the rings keep the frames of the last seconds.
+  bool arm(float limit);
+
+  // [realtime] Adds `frames` frames to what an armed take keeps.
+  void keep(const TakeSource sources[kMaxBuses], uint32_t frames);
+
+  // [realtime] Starts an armed take: its first frame is `preRoll` frames, at
+  // most half the ring, before the next one that is written. Frames of before
+  // it was armed are silence.
+  void trigger(int64_t preRoll);
+
   // [realtime] Appends `frames` frames of every bus, or of none: without
   // room the frames are dropped, and silence takes their place in the files.
   // With `wait`, offline, it waits for room instead.
@@ -113,7 +129,7 @@ class Take {
 
   // [realtime] Ends the take that began at the sample position `first` with
   // one of AUD_FILE_TAKE_*: the files are closed, or deleted when it was
-  // cancelled.
+  // cancelled or armed and never triggered.
   void end(int32_t status, int64_t first);
 
   // [realtime] Whether a file could not be written; the take ends as failed.
@@ -138,7 +154,7 @@ class Take {
   int64_t capacity() const { return capacity_; }
 
  private:
-  enum Phase : int32_t { kIdle, kOpening, kReady, kRunning, kEnding, kClosed };
+  enum Phase : int32_t { kIdle, kOpening, kReady, kArmed, kRunning, kEnding, kClosed };
 
   // Frames that found no room, before the ring position `at`.
   struct Gap {
@@ -146,6 +162,8 @@ class Take {
     int64_t frames = 0;
   };
 
+  bool claim(Phase phase, float limit);
+  void fill(const TakeSource sources[kMaxBuses], int64_t at, uint32_t frames);
   int32_t open();
   void abortFiles();
   void run();
@@ -170,6 +188,8 @@ class Take {
   int64_t lastWake_ = 0;
   int32_t endStatus_ = AUD_FILE_TAKE_COMPLETE;
   int64_t first_ = 0;
+  // Whether the files are deleted.
+  bool discarded_ = false;
 
   // The ring positions; one pair for all buses, which move together.
   alignas(64) std::atomic<int64_t> written_{0};

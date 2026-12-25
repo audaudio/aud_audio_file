@@ -45,12 +45,15 @@ class RecorderNode : public AudNodeBase {
 
  private:
   // What the audio thread does with the frames that arrive.
-  enum Mode { kIdle, kWaiting, kRecording };
+  enum Mode { kIdle, kWaiting, kArmed, kRecording };
 
   // What /report sends again.
   enum Answer { kNone, kError, kReport };
 
   int32_t record(const AudMessage& message);
+  int32_t arm(const AudMessage& message);
+  uint32_t findTrigger(const TakeSource& source, uint32_t frames);
+  void sendTriggered();
   void stop(const AudMessage& message);
   void end(int32_t status);
   const float* gainsOf(uint32_t bus, uint32_t frames, float* gain);
@@ -60,6 +63,7 @@ class RecorderNode : public AudNodeBase {
   const AudHostApi* host_;
   Take take_;
   uint32_t numBuses_ = 0;
+  double sampleRate_ = 0;
   // The gains of a trim that ramps, maxFrames per bus.
   std::vector<float> gains_;
 
@@ -74,6 +78,15 @@ class RecorderNode : public AudNodeBase {
   int64_t until_ = 0;
   int64_t frames_ = 0;
   int64_t shift_ = 0;
+  // The threshold of an armed take as a linear value on bus `triggerBus_`,
+  // the frames before the trigger, and how many frames in a row were 6 dB
+  // below it.
+  uint32_t triggerBus_ = 0;
+  float threshold_ = 0;
+  int64_t preRoll_ = 0;
+  int64_t quiet_ = 0;
+  // Whether the take that runs was triggered.
+  bool triggered_ = false;
   bool offline_ = false;
   // The take ended and its report is still to come.
   bool closing_ = false;

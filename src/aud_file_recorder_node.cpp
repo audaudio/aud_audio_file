@@ -14,7 +14,19 @@ namespace aud_file {
 
 namespace {
 
-constexpr uint32_t kVersion = 1;
+// 2: /arm.
+constexpr uint32_t kVersion = 2;
+
+// The thresholds of /arm in dBFS, and its longest pre-roll in seconds.
+constexpr float kMinThreshold = -60;
+constexpr float kMaxThreshold = -12;
+constexpr double kMaxPreRollSeconds = 0.5;
+
+// An armed recorder is ready once the level was this much below the
+// threshold for this long. A single sample says nothing: every tone passes
+// through zero.
+constexpr float kReadyDb = 6;
+constexpr double kReadySeconds = 0.05;
 
 // The end of a take without a length.
 constexpr int64_t kNoEnd = INT64_MAX;
@@ -28,13 +40,14 @@ const char* const kBusPaths[kMaxBuses] = {"/bus0", "/bus1", "/bus2", "/bus3",
 
 float gainOf(float db) { return std::pow(10.0f, db / 20.0f); }
 
-// Reads the integers of `message`, those left out as 0; false for another
+// Reads the integers of a message, those left out as 0; false for another
 // type, more than `count` or a value out of range.
-bool integersOf(const AudMessage& message, int64_t* values, uint32_t count) {
+bool integersOf(const AudMessageArg* args, uint32_t numArgs, int64_t* values,
+                uint32_t count) {
   std::fill(values, values + count, 0);
-  if (message.num_args > count) return false;
-  for (uint32_t i = 0; i < message.num_args; ++i) {
-    const AudMessageArg& arg = message.args[i];
+  if (numArgs > count) return false;
+  for (uint32_t i = 0; i < numArgs; ++i) {
+    const AudMessageArg& arg = args[i];
     if (arg.type == AUD_ARG_INT32) {
       values[i] = arg.value.i;
     } else if (arg.type == AUD_ARG_INT64) {
@@ -97,6 +110,7 @@ int32_t RecorderNode::prepare(const AudPrepareInfo& info) {
   end(AUD_FILE_TAKE_CUT);
   take_.waitClosed();
   AudNodeBase::prepare(info);
+  sampleRate_ = info.sample_rate;
   numBuses_ = std::min(info.num_input_buses, kMaxBuses);
   gains_.assign(size_t{kMaxBuses} * info.max_frames, 0.0f);
   Take::Layout layout;
@@ -148,23 +162,63 @@ void RecorderNode::renderRange(const AudProcessContext& context,
     if (frames_ > 0) until_ = std::min(until_, first_ + frames_);
     mode_ = kRecording;
   }
-  if (mode_ != kRecording) return;
-  const int64_t from = std::max(first_, begin);
+  if (mode_ != kArmed && mode_ != kRecording) return;
+  TakeSource sources[kMaxBuses];
+  for (uint32_t b = 0; b < numBuses_; ++b) {
+    const AudAudioBus& bus = context.inputs[b];
+    for (uint32_t c = 0; c < std::min(bus.num_channels, kMaxChannels); ++c) {
+      sources[b].channels[c] = bus.channels[c] + offset;
+    }
+    sources[b].gains = gainsOf(b, frames, &sources[b].gain);
+  }
+  int64_t from = std::max(first_, begin);
+  if (mode_ == kArmed) {
+    const uint32_t before = findTrigger(sources[triggerBus_], frames);
+    take_.keep(sources, before);
+    if (before == frames) return;
+    take_.trigger(preRoll_);
+    from = begin + before;
+    first_ = from - preRoll_;
+    until_ = first_ + frames_;
+    triggered_ = true;
+    mode_ = kRecording;
+    sendTriggered();
+  }
   const int64_t to = std::min(until_, now_);
   if (from < to) {
     const uint32_t skip = static_cast<uint32_t>(from - begin);
-    TakeSource sources[kMaxBuses];
     for (uint32_t b = 0; b < numBuses_; ++b) {
-      const AudAudioBus& bus = context.inputs[b];
-      for (uint32_t c = 0; c < std::min(bus.num_channels, kMaxChannels); ++c) {
-        sources[b].channels[c] = bus.channels[c] + offset + skip;
+      for (const float*& channel : sources[b].channels) {
+        if (channel != nullptr) channel += skip;
       }
-      const float* gains = gainsOf(b, frames, &sources[b].gain);
-      sources[b].gains = gains == nullptr ? nullptr : gains + skip;
+      if (sources[b].gains != nullptr) sources[b].gains += skip;
     }
     take_.write(sources, static_cast<uint32_t>(to - from), offline_);
   }
   if (now_ >= until_) end(AUD_FILE_TAKE_COMPLETE);
+}
+
+// The first frame of the range in which a channel reaches the threshold
+// behind the trim, `frames` without one. Nothing is found before the level
+// was low for a while: a tone that sounds already is not the one to come.
+uint32_t RecorderNode::findTrigger(const TakeSource& source, uint32_t frames) {
+  const float low = threshold_ * gainOf(-kReadyDb);
+  const int64_t enough =
+      static_cast<int64_t>(std::ceil(kReadySeconds * sampleRate_));
+  for (uint32_t f = 0; f < frames; ++f) {
+    const float gain = source.gains != nullptr ? source.gains[f] : source.gain;
+    float level = 0;
+    for (const float* channel : source.channels) {
+      if (channel != nullptr) level = std::max(level, std::fabs(channel[f]));
+    }
+    level *= gain;
+    if (quiet_ < enough) {
+      quiet_ = level < low ? quiet_ + 1 : 0;
+    } else if (level >= threshold_) {
+      return f;
+    }
+  }
+  return frames;
 }
 
 // The gains of a trim over the range: one for all, or NULL and `gains_`
@@ -197,10 +251,11 @@ void RecorderNode::handleEvent(const AudEvent& event) {
   const AudMessage* message = aud_event_message(&event);
   if (message == nullptr) return;
   const char* path = message->path;
-  if (std::strcmp(path, "/record") == 0) {
-    const int32_t result = record(*message);
+  const bool arms = std::strcmp(path, "/arm") == 0;
+  if (arms || std::strcmp(path, "/record") == 0) {
+    const int32_t result = arms ? arm(*message) : record(*message);
     if (result == AUD_OK) return;
-    errorPath_ = "/record";
+    errorPath_ = arms ? "/arm" : "/record";
     errorCode_ = result;
     answer_ = kError;
     sendAnswer();
@@ -211,12 +266,14 @@ void RecorderNode::handleEvent(const AudEvent& event) {
   } else if (std::strcmp(path, "/report") == 0) {
     // A take that runs or closes its files answers by itself.
     if (mode_ == kIdle && !closing_) sendAnswer();
+    if (mode_ == kRecording && triggered_) sendTriggered();
   }
 }
 
 int32_t RecorderNode::record(const AudMessage& message) {
   int64_t values[3];
-  if (message.num_args < 1 || !integersOf(message, values, 3) ||
+  if (message.num_args < 1 ||
+      !integersOf(message.args, message.num_args, values, 3) ||
       values[1] < 0) {
     return AUD_ERROR_INVALID_ARGUMENT;
   }
@@ -226,13 +283,50 @@ int32_t RecorderNode::record(const AudMessage& message) {
   first_ = values[0] + shift_;
   frames_ = values[1];
   until_ = kNoEnd;
+  triggered_ = false;
   mode_ = kWaiting;
+  return AUD_OK;
+}
+
+int32_t RecorderNode::arm(const AudMessage& message) {
+  int64_t bus = 0;
+  int64_t values[3];
+  if (message.num_args < 4 || !integersOf(message.args, 1, &bus, 1) ||
+      message.args[1].type != AUD_ARG_FLOAT ||
+      !integersOf(message.args + 2, message.num_args - 2, values, 3)) {
+    return AUD_ERROR_INVALID_ARGUMENT;
+  }
+  const float threshold = message.args[1].value.f;
+  const int64_t preRoll = values[0];
+  if (bus < 0 || bus >= numBuses_ ||
+      !(threshold >= kMinThreshold && threshold <= kMaxThreshold) ||
+      preRoll < 0 || preRoll > kMaxPreRollSeconds * sampleRate_ ||
+      values[1] <= preRoll) {
+    return AUD_ERROR_INVALID_ARGUMENT;
+  }
+  const float limit = gainOf(param(AUD_FILE_RECORDER_PARAM_LIMIT));
+  if (mode_ != kIdle || !take_.arm(limit)) return AUD_ERROR_STATE;
+  triggerBus_ = static_cast<uint32_t>(bus);
+  threshold_ = gainOf(threshold);
+  preRoll_ = preRoll;
+  frames_ = values[1];
+  shift_ = values[2];
+  // Until the trigger tells the first frame.
+  first_ = now_;
+  quiet_ = 0;
+  triggered_ = false;
+  mode_ = kArmed;
   return AUD_OK;
 }
 
 void RecorderNode::stop(const AudMessage& message) {
   int64_t at = 0;
-  if (mode_ == kIdle || !integersOf(message, &at, 1)) return;
+  if (mode_ == kIdle ||
+      !integersOf(message.args, message.num_args, &at, 1)) {
+    return;
+  }
+  // Nothing began that could end: the recorder is disarmed.
+  if (mode_ == kArmed) return end(AUD_FILE_TAKE_CANCELLED);
   until_ = std::min(until_, message.num_args == 0 ? now_ : at + shift_);
   // Before the take began nothing is left of it; behind its last frame it
   // ends here.
@@ -257,6 +351,12 @@ void RecorderNode::sendAnswer() {
       int64Of(report_.first - shift_), int64Of(report_.frames),
       int32Of(report_.status), int64Of(report_.dropped)};
   send("/finished", args, 4);
+}
+
+// The frame of the trigger is the first of the file plus the pre-roll.
+void RecorderNode::sendTriggered() {
+  const AudMessageArg arg = int64Of(first_ + preRoll_ - shift_);
+  send("/triggered", &arg, 1);
 }
 
 void RecorderNode::send(const char* path, const AudMessageArg* args,
