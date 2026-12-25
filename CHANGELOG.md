@@ -1,10 +1,22 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-25
+
+### Added
+
+- Read and write FLAC and WAV files with AudAudioFile: info, read, blocks, write and create
+- Add AudAudioFileFfi with the synchronous calls
+- Add AudFileBench, which measures the speed of the decoder
+- Vendor libFLAC 1.5.0, dr_flac 0.12.42 and dr_wav 0.13.15
 
 ### Changed
 
 - Upgrade the SDK, the dependencies and the DNA
+- Report headers that claim more than the file holds
+
+### Removed
+
+- Remove sum and sumAsync of the template
 
 ## 1.0.0 - 2026-11-14
 
@@ -43,7 +55,6 @@
 - Upgrade the dependencies published since the first pass
 
 - Lift the lock file to the newest resolvable versions
-
 
 ## 0.0.3 - 2026-10-24
 
