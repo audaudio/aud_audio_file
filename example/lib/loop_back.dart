@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:aud_audio/aud_audio_ffi.dart';
 import 'package:aud_audio_file/aud_audio_file_ffi.dart';
@@ -27,16 +28,21 @@ typedef LoopBackResult = ({
 });
 
 // #############################################################################
+/// What [LoopBack.recordTakes] recorded: a file per input, from the same frame
+/// on, and the outline of each file.
+typedef TakesResult = ({AudTake take, List<List<double>> outlines});
+
+// #############################################################################
 /// Plays a click and records what comes back through the input: a cable, the
 /// air between speaker and microphone, or the null device, whose output is
-/// its input.
+/// its input. Records two channels of the input as two takes, too.
 class LoopBack {
   /// Prepares and starts an engine on the null device or the device.
-  LoopBack({required bool nullDevice, required this.folder})
+  LoopBack({required this.nullDevice, required this.folder})
     : engine = AudEngine(
         config: AudEngineConfig(
           backend: nullDevice ? AudIoBackend.nullDevice : AudIoBackend.platform,
-          inputChannels: 1,
+          inputBuses: _inputBuses,
           measurement: true,
         ),
         packages: [
@@ -50,18 +56,30 @@ class LoopBack {
     _click = _oscillator(frequency: 1000);
     graph.setParam(_click, 'waveform', 2);
     _tone = _oscillator(frequency: 440);
+    _testTones = [
+      for (final frequency in testFrequencies)
+        _oscillator(frequency: frequency),
+    ];
     final mixer = graph.createNode('aud.graph.mixer');
+    final sides = [
+      for (final pan in const [-1.0, 1.0]) _pan(pan),
+    ];
     final node = graph.createNode(
       AudFileRecorder.typeId,
       inputChannels: List.filled(AudFileRecorder.maxBuses, 1),
     );
-    graph.transaction(
-      (tx) => tx
+    graph.transaction((tx) {
+      tx
         ..connect(_click, mixer)
         ..connect(_tone, mixer, toBus: 1)
-        ..connect(mixer, graph.io)
-        ..connect(graph.io, node),
-    );
+        ..connect(mixer, graph.io);
+      for (final (take, side) in sides.indexed) {
+        tx
+          ..connect(_testTones[take], side)
+          ..connect(side, mixer, toBus: 2 + take)
+          ..connect(graph.io, node, fromBus: take, toBus: take);
+      }
+    });
     recorder = AudTakeRecorder(graph, node);
     engine.start();
   }
@@ -73,6 +91,16 @@ class LoopBack {
   }
 
   // ...........................................................................
+  /// The takes [recordTakes] records at once.
+  static const int takes = 2;
+
+  /// The tones [recordTakes] plays on the null device, one per channel, so
+  /// that each take has a source of its own.
+  static const List<double> testFrequencies = [440, 880];
+
+  /// Whether the engine runs on the null device.
+  final bool nullDevice;
+
   /// The engine.
   final AudEngine engine;
 
@@ -86,6 +114,40 @@ class LoopBack {
   AudGraph get graph => engine.graph;
 
   // ...........................................................................
+  /// The inputs to choose from.
+  List<AudIoDevice> get inputs => [
+    for (final device in engine.devices)
+      if (device.directions.hasInput) device,
+  ];
+
+  /// The input the engine records from, or will once it is open; null when
+  /// there is none.
+  AudIoDevice? get input {
+    final chosen = engine.routing.chosenInput;
+    return engine.routing.input ??
+        inputs
+            .where((d) => chosen == null ? d.isDefaultInput : d.id == chosen)
+            .firstOrNull;
+  }
+
+  /// The channel of the input, from 0, each take records. The click is
+  /// recorded from that of the first.
+  List<int> get channels => [
+    for (final route in _inputMap.routes) route.deviceChannel,
+  ];
+
+  /// Records the take [take], from 0, from the channel [channel] of the
+  /// input, from 0.
+  void setChannel(int take, int channel) {
+    final routes = [..._inputMap.routes];
+    routes[take] = AudChannelRoute(
+      bus: take,
+      busChannel: 0,
+      deviceChannel: channel,
+    );
+    engine.setInputMap(_inputMap = AudChannelMap(routes));
+  }
+
   /// Asks for the microphone and opens the input; throws without it.
   Future<void> openInput() async {
     await engine.session.requestPermission();
@@ -115,6 +177,56 @@ class LoopBack {
     );
   }
 
+  /// Records the two channels of the input into a file each, from the same
+  /// frame on, until [stopTakes]. On the null device it plays a tone on each
+  /// channel meanwhile.
+  Future<TakesResult> recordTakes() async {
+    _isRecordingTakes = true;
+    if (nullDevice) _setTestTones(on: true);
+    final AudTake take;
+    try {
+      take = await recorder.record(
+        files: [for (var i = 1; i <= takes; i++) _path('take$i')],
+        start: graph.samplePosition + graph.sampleRate ~/ 10,
+        shift: engine.roundTripFrames,
+      );
+    } finally {
+      _isRecordingTakes = false;
+      if (nullDevice) _setTestTones(on: false);
+    }
+    return (
+      take: take,
+      outlines: [
+        for (final bus in take.buses)
+          await outlineOf(bus.file, frames: take.frames),
+      ],
+    );
+  }
+
+  /// Whether [recordTakes] records.
+  bool get isRecordingTakes => _isRecordingTakes;
+
+  /// Ends the takes of [recordTakes].
+  void stopTakes() => recorder.stop();
+
+  /// The largest absolute sample in each of [columns] parts of a file with one
+  /// channel and [frames] frames.
+  static Future<List<double>> outlineOf(
+    String path, {
+    required int frames,
+    int columns = 200,
+  }) async {
+    final outline = List.filled(columns, 0.0);
+    var frame = 0;
+    await for (final block in AudAudioFile.blocks(path)) {
+      for (final sample in block.channels.first) {
+        final column = min(frame++ * columns ~/ frames, columns - 1);
+        outline[column] = max(outline[column], sample.abs());
+      }
+    }
+    return outline;
+  }
+
   /// Waits for a sound at [threshold] dBFS and records a second of it, with
   /// 200 ms before it. With [click] the page plays the sound itself.
   Future<LoopBackResult> arm({required double threshold, bool click = false}) {
@@ -137,8 +249,13 @@ class LoopBack {
   // Private
   // ######################
 
+  static const List<int> _inputBuses = [1, 1];
+
   late final AudNode _click;
   late final AudNode _tone;
+  late final List<AudNode> _testTones;
+  bool _isRecordingTakes = false;
+  AudChannelMap _inputMap = AudChannelMap.consecutive(_inputBuses);
 
   String _path(String name) => '${folder.path}/$name.flac';
 
@@ -148,6 +265,19 @@ class LoopBack {
       ..setParam(node, 'frequency', frequency)
       ..setParam(node, 'amplitude', 0);
     return node;
+  }
+
+  /// A node that puts a mono sound on one side.
+  AudNode _pan(double pan) {
+    final node = graph.createNode(AudPan.typeId, inputChannels: const [1]);
+    graph.setParam(node, AudPan.pan, pan);
+    return node;
+  }
+
+  void _setTestTones({required bool on}) {
+    for (final tone in _testTones) {
+      graph.setParam(tone, 'amplitude', on ? 0.1 : 0, rampFrames: 480);
+    }
   }
 
   /// A millisecond of a square wave: its first sample is as loud as the rest.

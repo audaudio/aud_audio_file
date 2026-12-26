@@ -222,6 +222,11 @@ seinem Platz liegt, den gemeldeten Rundweg des Geräts abgezogen:
 | macOS | nicht gemessen | |
 | Windows | nicht gemessen | |
 
+Die Seite nimmt auch zwei Kanäle eines Eingangs gleichzeitig auf, je eine Datei
+ab demselben Frame: Man wählt den Eingang und den Kanal jedes Takes, und sie
+zeigt Pegel und Umriss beider untereinander. Auf dem Kanal des ersten Takes kommt
+auch der Klick zurück.
+
 ### Die Geschwindigkeit
 
 Ein Apple M5 dekodiert FLAC auf einem Thread, vom Öffnen der Datei bis zum
