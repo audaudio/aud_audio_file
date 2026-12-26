@@ -10,10 +10,10 @@ null device, whose output is its input. For a device, connect the output to the
 input with a cable and switch the null device off.
 
 "Record two takes" on the same page records two channels of the input at once,
-until "Stop the takes": choose the input and the channel of each take above. Each
-take is a file of its own, both begin with the same frame, and the page shows
-their levels and outlines at one scale, so that a sound that leaks from one
-channel into the other is seen. The null device plays a tone on each channel
+until "Stop the takes": choose the input and the channel of each take above.
+Each take is a file of its own, both begin with the same frame, and the page
+shows their levels and outlines at one scale, so that a sound that leaks from
+one channel into the other is seen. The null device plays a tone on each channel
 meanwhile.
 
 - Run the app: `flutter run -d <device>`
