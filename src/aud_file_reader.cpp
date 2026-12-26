@@ -13,11 +13,29 @@
 
 #include "aud_audio_file.h"
 #include "aud_file_path.hpp"
+
+// The decoders of dr_libs are compiled into this unit and seen nowhere else:
+// a plugin links all packages into one library, and another one may bring
+// dr_libs, too. Files are opened by aud_file_path.cpp, so they need no stdio
+// of their own.
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#define DRFLAC_API static
+#define DRFLAC_PRIVATE static
+#define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO
 #define DR_FLAC_NO_OGG
 #include "third_party/dr_libs/dr_flac.h"
+#define DRWAV_API static
+#define DRWAV_PRIVATE static
+#define DR_WAV_IMPLEMENTATION
 #define DR_WAV_NO_STDIO
 #include "third_party/dr_libs/dr_wav.h"
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace {
 
