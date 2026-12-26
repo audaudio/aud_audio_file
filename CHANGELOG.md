@@ -1,13 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 - 2026-12-26
 
 ### Changed
 
 - Hide the decoders of dr_libs
-
-Compile dr_flac and dr_wav into the reader, with static functions
-A library can link this package beside another one with dr_libs
 
 ## 1.2.1 - 2026-12-26
 
@@ -82,7 +79,6 @@ A library can link this package beside another one with dr_libs
 - Upgrade the dependencies published since the first pass
 
 - Lift the lock file to the newest resolvable versions
-
 
 ## 0.0.3 - 2026-10-24
 
