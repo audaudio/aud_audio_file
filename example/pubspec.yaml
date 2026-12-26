@@ -47,7 +47,7 @@ dependencies:
     git:
       url: git@github.com:audaudio/aud_audio.git
       tag_pattern: "{{version}}"
-    version: ^1.2.0
+    version: ^1.2.1
   # Its pan puts a tone on each channel of the null device.
   aud_audio_graph:
     git:

@@ -36,10 +36,12 @@ packages:
   aud_audio:
     dependency: "direct dev"
     description:
-      path: "../aud_audio"
-      relative: true
-    source: path
-    version: "1.2.0"
+      path: "."
+      resolved-ref: dca7fe98639ceae8512746a3ef4004ea8d5ab835
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_audio.git"
+    source: git
+    version: "1.2.1"
   aud_audio_core:
     dependency: "direct main"
     description:
