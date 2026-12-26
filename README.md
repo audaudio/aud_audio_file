@@ -217,6 +217,11 @@ the round trip the device reports taken off:
 | macOS | not measured | |
 | Windows | not measured | |
 
+The page also records two channels of an input at once, a file each from the
+same frame on: choose the input and the channel of each take, and it shows the
+level and the outline of both below each other. The channel of the first take is
+the one the click comes back on.
+
 ### The speed
 
 An Apple M5 decodes FLAC on one thread, from opening the file to the last
