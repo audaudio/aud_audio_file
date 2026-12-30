@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.3 - 2026-12-30
+
+### Changed
+
+- Build the FLAC decoder with MSVC on Windows
+- Describe the MSVC build of the FLAC decoder
+
 ## 1.2.2 - 2026-12-26
 
 ### Changed
