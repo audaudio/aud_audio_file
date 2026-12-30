@@ -1,13 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.2.3 - 2026-12-30
 
 ### Changed
 
 - Build the FLAC decoder with MSVC on Windows
 - Describe the MSVC build of the FLAC decoder
-
-A blog post
 
 ## 1.2.2 - 2026-12-26
 
@@ -88,7 +86,6 @@ A blog post
 - Upgrade the dependencies published since the first pass
 
 - Lift the lock file to the newest resolvable versions
-
 
 ## 0.0.3 - 2026-10-24
 
