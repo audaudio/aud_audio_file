@@ -5,8 +5,9 @@
 ### Changed
 
 - Build the FLAC decoder with MSVC on Windows
+- Describe the MSVC build of the FLAC decoder
 
-dr_flac.h takes the atomics of C++11 when it is compiled as C++
+A blog post
 
 ## 1.2.2 - 2026-12-26
 
