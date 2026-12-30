@@ -1371,7 +1371,18 @@ DRFLAC_API drflac_bool32 drflac_next_cuesheet_track(drflac_cuesheet_track_iterat
 
 #include <stdlib.h>
 #include <string.h>
-#include <stdatomic.h>
+/* C11 atomics in C; those of C++11 in C++, which MSVC needs there. */
+#ifdef __cplusplus
+    #include <atomic>
+    using std::atomic_compare_exchange_strong_explicit;
+    using std::atomic_load_explicit;
+    using std::atomic_store_explicit;
+    using std::memory_order_acq_rel;
+    using std::memory_order_acquire;
+    using std::memory_order_release;
+#else
+    #include <stdatomic.h>
+#endif
 
 /* Inline */
 #ifdef _MSC_VER
@@ -1800,7 +1811,11 @@ static void drflac__detect_cpu_caps(void)
 
 /* The states of the detection of the CPU caps. */
 enum { DRFLAC_CPU_CAPS_UNDETECTED, DRFLAC_CPU_CAPS_DETECTING, DRFLAC_CPU_CAPS_DETECTED };
+#ifdef __cplusplus
+static std::atomic<int> drflac__gCPUCapsState(DRFLAC_CPU_CAPS_UNDETECTED);
+#else
 static atomic_int drflac__gCPUCapsState = DRFLAC_CPU_CAPS_UNDETECTED;
+#endif
 
 /*
 Detects the CPU caps once per process; a thread that comes while another one detects them waits for it. A decoder reads

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Build the FLAC decoder with MSVC on Windows
+
+dr_flac.h takes the atomics of C++11 when it is compiled as C++
+
 ## 1.2.2 - 2026-12-26
 
 ### Changed
@@ -79,6 +87,7 @@
 - Upgrade the dependencies published since the first pass
 
 - Lift the lock file to the newest resolvable versions
+
 
 ## 0.0.3 - 2026-10-24
 
